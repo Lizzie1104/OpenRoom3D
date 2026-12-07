@@ -140,8 +140,9 @@ def query():
         return jsonify(error='Select a trained scene and enter a query.'),400
     try:
         threshold=float(body.get('threshold',.5)); eps=float(body.get('eps',.02))
-        if not 0<threshold<1 or not 0<eps<=1: raise ValueError()
-    except (TypeError,ValueError): return jsonify(error='Set threshold in (0, 1) and cluster radius in (0, 1].'),400
+        gate=float(body.get('visibility_gate',0) or 0)
+        if not 0<threshold<1 or not 0<eps<=1 or not 0<=gate<1: raise ValueError()
+    except (TypeError,ValueError): return jsonify(error='Set threshold in (0, 1), cluster radius in (0, 1] and visibility gate in [0, 1).'),400
     negative=body.get('negative') or DEFAULT_NEGATIVES
     if not isinstance(negative,str) or len(negative)>1000 or any(ord(c)<32 for c in negative):
         return jsonify(error='Negatives must be comma-separated text.'),400
@@ -150,11 +151,14 @@ def query():
     job=create_job('query')
     result=STORE/job['id']/'result'
     def work():
-        command(job,[sys.executable,str(ROOT/'scripts/prepare_query_object.py'),'--config',str(config),'--query',text,
-                     '--output',str(result),'--negative',negative,'--threshold',str(threshold),'--eps',str(eps)],'Scoring text, refining geometry and estimating poses')
+        argv=[sys.executable,str(ROOT/'scripts/prepare_query_object.py'),'--config',str(config),'--query',text,
+              '--output',str(result),'--negative',negative,'--threshold',str(threshold),'--eps',str(eps)]
+        if gate>0: argv.extend(['--visibility-gate',str(gate)])
+        command(job,argv,'Scoring text, refining geometry and estimating poses')
         manifest=json.loads((result/'manifest.json').read_text())
         job['candidates']=[dict(label=r['viewer_label'],count=r['num_gaussians'],cluster=r['cluster_label']) for r in manifest['candidates'] if r['viewer_label']]
         job['query']=text
+        job['visibility_gate']=gate
     background(job,work)
     return jsonify(id=job['id'])
 

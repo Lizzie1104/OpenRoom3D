@@ -46,6 +46,11 @@ def build_parser():
     parser.add_argument("--threshold", type=float, default=0.5)
     parser.add_argument("--temperature", type=float, default=0.05)
     parser.add_argument("--chunk-size", type=int, default=16384)
+    parser.add_argument("--visibility-gate", type=float, default=0.0,
+                        help="damp text scores by multi-view visibility; the value is the score floor in (0, 1); "
+                             "0.5 keeps half the score for single-view Gaussians; 0 disables the gate")
+    parser.add_argument("--visibility-stride", type=int, default=4,
+                        help="count visibility on every Nth training view")
     parser.add_argument("--k", type=int, default=16)
     parser.add_argument("--alpha", type=float, default=0.5)
     parser.add_argument("--sigma", type=float)
@@ -127,11 +132,13 @@ def prepare(args):
     candidate_dir = output / "candidates"
     # Relative dataset/checkpoint paths inside Nerfstudio configs resolve at the
     # project root, even when this wrapper was launched from another directory.
-    run_script("export_query_gaussians.py", [
-        "--config", config, "--query", args.query, "--negative", args.negative,
-        "--score-mode", args.score_mode, "--threshold", args.threshold, "--temperature", args.temperature,
-        "--chunk-size", args.chunk_size, "--output", raw_dir,
-    ])
+    export_args = ["--config", config, "--query", args.query, "--negative", args.negative,
+                   "--score-mode", args.score_mode, "--threshold", args.threshold, "--temperature", args.temperature,
+                   "--chunk-size", args.chunk_size, "--output", raw_dir]
+    if args.visibility_gate > 0:
+        export_args.extend(["--visibility-gate", str(args.visibility_gate),
+                            "--visibility-stride", str(args.visibility_stride)])
+    run_script("export_query_gaussians.py", export_args)
     refine_args = [raw, "--output", refined, "--k", args.k, "--alpha", args.alpha,
                    "--threshold", args.threshold, "--eps", args.eps,
                    "--min-samples", args.min_samples, "--min-cluster", args.min_cluster]

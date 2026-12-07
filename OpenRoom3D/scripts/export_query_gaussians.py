@@ -19,10 +19,13 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+import sys
 from typing import Iterable
 
 import numpy as np
 import torch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 if __package__:
     from .trusted_scene import eval_setup
@@ -94,6 +97,36 @@ def _score_in_chunks(model, positive: torch.Tensor, negative: torch.Tensor, temp
     return torch.cat(scores, dim=0)
 
 
+@torch.no_grad()
+def _gate_by_visibility(model, run_dir: Path, data_dir: Path, similarity: np.ndarray,
+                        floor: float, stride: int, width: int = 640) -> np.ndarray:
+    """Damp scores by how many training views actually show each Gaussian.
+
+    Gaussians that contribute to only a handful of views are usually floaters or
+    slivers behind surfaces; every variant keeps a floor of the original score so
+    that genuine thin structures (cables, edges) are not removed outright.
+    """
+    from openroom3d.gaussian_scene import load_cameras, render
+    gaussians = {"means": model.means.detach(), "scales": model.scales.detach(),
+                 "quats": model.quats.detach(), "opacities": model.opacities.detach(),
+                 "features_dc": model.features_dc.detach()}
+    cameras, intrinsics, _, (full_w, full_h) = load_cameras(data_dir, run_dir)
+    scale = width / full_w
+    height = int(round(full_h * scale))
+    intrinsics = intrinsics.copy()
+    intrinsics[:2] *= scale
+    views = [camera for camera in cameras if camera["split"] == "train"][::max(stride, 1)]
+    counts = torch.zeros(len(gaussians["means"]), device=gaussians["means"].device)
+    for camera in views:
+        fragment = render(gaussians, camera["c2w"], intrinsics, width, height)
+        owner, weight = fragment["gaussian"], fragment["weight"]
+        counts[torch.unique(owner[weight > 1e-3])] += 1
+    counts = counts.cpu().numpy()
+    ceiling = max(float(np.percentile(counts, 95)), 1.0)
+    damping = floor + (1.0 - floor) * np.clip(counts / ceiling, 0.0, 1.0)
+    return (similarity * damping).astype(np.float32)
+
+
 def _normalized_rgb(model) -> torch.Tensor:
     # sh_degree=0 for the recorded run, so sigmoid(features_dc) is its RGB.
     colors = torch.sigmoid(model.features_dc.detach())
@@ -121,6 +154,10 @@ def export(args: argparse.Namespace) -> tuple[Path, Path]:
 
     xyz = model.means.detach().cpu().numpy().astype(np.float32)
     similarity = scores.detach().cpu().numpy().astype(np.float32)
+    if args.visibility_gate and args.visibility_gate > 0:
+        data_dir = Path(pipeline.config.datamanager.dataparser.data)
+        similarity = _gate_by_visibility(model, config_path.parent, data_dir, similarity,
+                                        args.visibility_gate, args.visibility_stride)
     indices = np.arange(len(xyz), dtype=np.int64)
     selected_mask = similarity >= args.threshold if args.threshold is not None else np.ones(len(xyz), dtype=bool)
     colors = (_normalized_rgb(model).detach().cpu().numpy() * 255).round().astype(np.uint8)
@@ -154,6 +191,7 @@ def export(args: argparse.Namespace) -> tuple[Path, Path]:
     metadata.write_text(
         f"query={','.join(positive_queries)}\nnegative={','.join(negative_queries)}\n"
         f"threshold={args.threshold}\ntemperature={args.temperature}\nscore_mode={args.score_mode}\n"
+        f"visibility_gate={args.visibility_gate}\n"
         f"num_gaussians={len(xyz)}\nselected={int(selected.sum())}\n"
         f"checkpoint={checkpoint_path}\nstep={step}\n",
         encoding="utf-8",
@@ -173,6 +211,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--threshold", type=float, default=0.5, help="selection threshold; use -1 to export all")
     parser.add_argument("--temperature", type=float, default=0.05, help="Viewer softmax temperature")
     parser.add_argument("--chunk-size", type=int, default=16384, help="decoded Gaussian batch size")
+    parser.add_argument("--visibility-gate", type=float, default=0.0,
+                        help="damp scores of Gaussians seen in few training views; the value is the score floor in "
+                             "(0, 1), so 0.5 keeps half the score for single-view points; 0 disables the gate")
+    parser.add_argument("--visibility-stride", type=int, default=4,
+                        help="count visibility on every Nth training view")
     parser.add_argument("--output", type=Path, help="output directory")
     return parser
 

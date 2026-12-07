@@ -73,3 +73,34 @@ The SAMCLIP cache was re-extracted with local MobileSAMV2 and DINOv2. The local 
 - Text-selection IoU was unchanged (mean −0.001), and capture fell by 0.017 because some laptop-screen points now prefer "screen".
 - Tablet still scores at least 0.5 on about 7.5k Gaussians. This is a CLIP look-alike limit that negatives do not solve.
 - Earlier `eval/*.json` files used the previous defaults.
+
+## Multi-view visibility gate (2026-11-15, re-measured 2026-11-23)
+
+Text scores are damped by how many training views actually render each Gaussian:
+`score' = score × (floor + (1 − floor) × clip(views / p95(views), 0, 1))`. `--visibility-gate` on
+`scripts/export_query_gaussians.py` sets the floor (0 disables), `--visibility-stride` samples every Nth
+training view. Only the self-implemented renderer is used; no retraining and no new dependency.
+
+On the September model, `floor = 0.5`, held-out agreement with the SAM 2 masks:
+
+| Selection | IoU | captured | coverage | off-mask weight | AP |
+|---|---:|---:|---:|---:|---:|
+| Text ≥ t + largest cluster | 0.7736 | 0.5423 | 0.8531 | 0.1347 | 0.4865 |
+| With gate 0.5 | 0.7868 | 0.6188 | 0.8686 | 0.1370 | 0.6107 |
+
+Three independent 30k retrains reproduce the geometry closely (PSNR 30.780 ± 0.024, SSIM 0.9520 ± 0.0000,
+LPIPS 0.0885 ± 0.0005) but the semantic score varies a lot: laptop AP 0.4055 ± 0.1239. The gate raises the
+mean to 0.5569 and cuts the spread by 36% (± 0.0798), so it reduces seed noise as well as lifting the mean.
+
+Supporting sweeps (`sweep_*.json`, `combo_original.json`):
+
+- AP peaks at `floor = 0.5` on all three models, while selection IoU keeps rising as the floor drops and
+  capture keeps rising as it grows. Choosing the floor by IoU alone lands on a 0.51-capture configuration,
+  so AP is the usable criterion.
+- The gate does not stack with hard dropping of barely-seen Gaussians: adding `drop_lt2` or `drop_lt5`
+  leaves IoU, capture and off-mask weight unchanged and lowers AP by 0.001.
+- With the legacy softmax score mode the gate still reaches only 0.5284, well below pairwise-min at 0.6107.
+- On queries without masks the selection shrinks consistently: keyboard 11,052 → 5,215, bottle
+  21,524 → 6,953, mouse 2,780 → 919; an absent query (cup) stays at 0. The bottle case is a large tabletop
+  false positive being suppressed, not just floaters.
+

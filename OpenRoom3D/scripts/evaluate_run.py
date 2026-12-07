@@ -49,8 +49,10 @@ def text_selection(gaussians, scores, train_fold, held, K, width, height, masks)
             selected[torch.as_tensor(keep, device=device)] = True
             rows[t] = dict(count=len(keep), fold_iou=evaluate(gaussians, selected, train_fold, K, width, height, masks)["iou"],
                            **evaluate(gaussians, selected, held, K, width, height, masks))
-        except ValueError:  # no cluster, or a cluster with nothing visible in some view
+        except (ValueError, RuntimeError):  # no cluster, or nothing visible in some view
             continue
+    if not rows:
+        raise ValueError("no threshold produced a usable selection")
     best = max(rows, key=lambda t: rows[t]["fold_iou"])
     return {"chosen_threshold": best, "chosen": rows[best], "by_threshold": {str(t): r for t, r in rows.items()}}
 
