@@ -48,6 +48,7 @@ class PoseViewer:
         self.inferred = load_inferred_background(inferred_path, len(self.raw["xyz"])) if inferred_path else None
         plane_path = getattr(args, "plane", None)
         self.plane_normal = load_support_plane(plane_path)[0] if plane_path else None
+        self.observer_position = None
         self.objects = {}
         for option in args.object:
             label, path = option.split("=", 1)
@@ -140,6 +141,8 @@ class PoseViewer:
         self.server.on_client_connect(lambda client: self.focus(client))
         from openroom3d.language_agent import attach_agent
         attach_agent(self)
+        from openroom3d.scene_chat import attach_chat
+        attach_chat(self)
 
     def select(self, label):
         with self.lock:
@@ -351,6 +354,7 @@ class PoseViewer:
         client.camera.look_at = center
         client.camera.up_direction = (0., 0., 1.)
         client.camera.fov = np.deg2rad(50)
+        self.observer_position = np.array(client.camera.position)
 
     def focus_all(self):
         for client in self.server.get_clients().values():

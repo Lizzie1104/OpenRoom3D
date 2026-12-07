@@ -103,6 +103,11 @@ OpenRoom3D 把一段桌面视频变成可以用文字查询、可以抓取和移
 | `scripts/fetch_assets.py`、`docs/large_files.json` | 新增，用于下载 checkpoint、特征缓存和预训练权重，并校验 SHA-256 |
 | `docs/scene_hashes.json` | 登记了联合语义模型的哈希，项目的加载器才允许读取它 |
 | `tests/test_query_scores.py` 等 | 新增 11 项测试；全部 47 项测试通过 |
+| `scripts/export_query_gaussians.py` | 新增 `--visibility-gate` / `--visibility-stride`：按多视图可见性衰减文本分数（默认 0，关闭时行为不变） |
+| `openroom3d/scene_chat.py`、`scripts/scene_chat_cli.py` | 新增场景对话层：本地判定"问答/计划"两种模式，问答模式可带当前视角截图；另有离线 CLI |
+| `scripts/object_pose_viewer.py` | 在语言 Agent 旁接入“场景对话”面板 |
+| `scripts/gate_sweep.py`、`scripts/gate_combo.py`、`scripts/visibility_gate_eval.py`、`scripts/visibility_refine_eval.py` | 新增门控强度扫描、组合与跨查询词实验脚本 |
+| `scripts/evaluate_run.py` | 修复高阈值下 `RuntimeError` 未被捕获、导致整条评估中断的问题 |
 
 ## 4. 推荐的优化路径
 
@@ -117,6 +122,7 @@ OpenRoom3D 把一段桌面视频变成可以用文字查询、可以抓取和移
 4. 两阶段训练：先训练几何，再冻结几何只训练语义。特征权重已扫描过，1e-2 和 1e-3 没有差别，因此这一项预期收益有限。
 5. ✅ 特征分辨率从 64 提高到 128（已完成，见上文；文本选择 IoU 约提高 0.02，结果更稳定），需要重新提取特征。**用新的数据目录提取，不要覆盖现有缓存。**
 6. ✅ 屏幕类负样本：`monitor, screen` 已加入默认负样本（`outputs/negatives_screen_2026-11-05/`）。在 16 个模型上做成对比较：laptop AP 有 15 个提高；television、smartphone、tablet、printer 这些场景里没有的物体，误检在全部 16 个模型上都减少。代价是文本选择的捕获率下降约 0.017。
+6b. ✅ 多视图可见性门控（已完成，2026-11-15，复测 2026-11-23）：文本打分后按“该高斯被多少个训练视角渲染到”衰减，`--visibility-gate 0.5` 即单视角点保留一半分数。纯推理期后处理，不需要重训，也不需要新依赖。在三个独立 30k 重训模型上，laptop AP 从 0.4055 ± 0.1239 提到 0.5569 ± 0.0798（均值 +0.151，标准差 −36%），选择 IoU 0.774→0.787、捕获率 0.542→0.619。另测：AP 最优强度在三个模型上一致为 0.5；与硬删除少视角点不叠加；跨查询词（keyboard/bottle/mouse）选区收缩 53–68%，空查询保持 0。详见 [experiments.md](experiments.md)。
 
 ### 第三阶段：物体归属，决定抠图质量的上限（2–3 天）
 7. 借鉴 Gaussian Grouping，训练时把 SAM 2 掩码作为每个高斯的身份标签一起学习。

@@ -69,6 +69,43 @@ Reset object 只复位当前物体。这是为多物体语言指令所需的行�
 原模型与输入 NPZ 不覆盖。原有 Export object and pose 仍然只导出选中物体。
 网络失败、计划无法解析、未知候选和碰撞拒绝都不会执行计划；执行中的文件写入错误会显示为未完成，已执行的几何操作仍可用 Reset object 复位。
 
+## 场景对话（问答模式）
+
+**自然语言 3D Agent** 只输出操作计划，问“场景里有什么”也会走规划器。旁边的 **场景对话** 面板补上问答这一半，
+两者共存，共用同一份场景状态与密钥。
+
+路由在本地判定，不交给模型选择（`openroom3d/scene_chat.py` 的 `classify`）：
+
+| 指令 | 模式 | 原因 |
+|---|---|---|
+| 这个场景里有什么？/ 笔记本在鼠标哪边 / 介绍场景 / 有几个物体 | 回答 | 命中描述类词 |
+| 怎么移动笔记本 / 移到哪 | 回答 | 解释型优先于动作 |
+| 把笔记本向右移动一步 / 保存场景 / 能不能把鼠标抬高 | 计划 | 命中动作动词 |
+
+`answer` 模式的模型输入包含结构化摘要：每个候选的标签、中心、AABB 尺寸、高斯占比、离桌面高度，
+以及**成对相对方位**（如“鼠标在笔记本左 0.385、后 0.185”）。方位由本地按桌面平面基向量计算，
+`right = cross(forward, up)`，其中 `forward` 取自浏览器当前相机位置，因此“左/右”与站在该处的人一致。
+每次发送还会用 `client.get_render()` 截取**浏览器当前视角**作为图像输入（长边缩到 1024 的 JPEG），
+截图失败时回退到 `OPENROOM_SCENE_IMAGE` 指定的静态图。
+
+输出统一为 `{"mode": "answer|plan", "reply": "...", "actions": [...]}`：
+`answer` 只显示 reply；`plan` 且 actions 非空时交给 `language_agent.execute_actions()`，
+沿用原有的整计划模拟、重叠候选拒绝与碰撞检查。指令信息不足时模型会把问题写进 reply 并留空 actions，
+例如问“把笔记本挪得更靠桌边”会回答“场景中没有桌子或桌沿对象……请先确认”，不会编造坐标。
+
+场景摘要只包含已加载的候选。模型能看到画面里的其他物体（杯子、鼠标、纸张），但会明确说明它们不在候选列表中，
+不作确认——这一点在实测中稳定复现。
+
+离线检查（不需要 GPU，也不需要打开查看器）：
+
+```bash
+python scripts/scene_chat_cli.py --objects objects.json --image data/processed/desk02/images/frame_00001.png \
+  --instruction "这个场景里有什么？" --dry-run    # 打印摘要与请求，不发送
+python scripts/scene_chat_cli.py --manifest result/manifest.json --instruction "把笔记本向右移动 0.05"
+```
+
+`--manifest` 直接读 `prepare_query_object.py` 产出的候选清单，`--objects` 接受手写 JSON。
+
 ## 验证
 
 ```bash
