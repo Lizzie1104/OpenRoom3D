@@ -1,0 +1,27 @@
+{
+  "laptop": {
+    "gaussians": 4192,
+    "overlaps_removed": 0,
+    "median_height": 0.01110447570681572
+  },
+  "cup": {
+    "gaussians": 1199,
+    "overlaps_removed": 0,
+    "median_height": 0.0566716231405735
+  },
+  "black": {
+    "gaussians": 2076,
+    "overlaps_removed": 0,
+    "median_height": 0.040221795439720154
+  },
+  "silver": {
+    "gaussians": 1671,
+    "overlaps_removed": 0,
+    "median_height": 0.01947620138525963
+  },
+  "rear": {
+    "gaussians": 2374,
+    "overlaps_removed": 0,
+    "median_height": 0.03864537551999092
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "source_frames": 3634,
+  "seconds": 121.133333,
+  "sample_fps": 1.6510732021218306,
+  "extracted": 200,
+  "registered": 197,
+  "models": 2,
+  "points": 15478,
+  "reprojection_error": 0.8834219181508634
+}
